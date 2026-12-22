@@ -22,11 +22,19 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	Database        DatabaseConfig
 	JWT             JWTConfig
+	Redis           RedisConfig
 }
 
 type JWTConfig struct {
 	Secret string
 	Expiry time.Duration
+}
+
+type RedisConfig struct {
+	Addr     string
+	Password string
+	DB       int
+	CacheTTL time.Duration
 }
 
 type DatabaseConfig struct {
@@ -93,6 +101,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	redisCfg, err := loadRedisConfig()
+	if err != nil {
+		return nil, err
+	}
+
 	appPort := getEnv("APP_PORT", "8080")
 	baseURL := strings.TrimRight(getEnv("BASE_URL", "http://localhost:"+appPort), "/")
 
@@ -106,6 +119,7 @@ func Load() (*Config, error) {
 		ShutdownTimeout: shutdownTimeout,
 		Database:        dbCfg,
 		JWT:             jwtCfg,
+		Redis:           redisCfg,
 	}
 
 	if cfg.AppPort == "" {
@@ -178,6 +192,28 @@ func loadJWTConfig() (JWTConfig, error) {
 	return JWTConfig{
 		Secret: secret,
 		Expiry: expiry,
+	}, nil
+}
+
+func loadRedisConfig() (RedisConfig, error) {
+	dbNum, err := getInt32Env("REDIS_DB", 0)
+	if err != nil {
+		return RedisConfig{}, err
+	}
+	if dbNum < 0 {
+		return RedisConfig{}, fmt.Errorf("REDIS_DB must be non-negative, got %d", dbNum)
+	}
+
+	cacheTTL, err := getDurationEnv("REDIS_CACHE_TTL", time.Hour)
+	if err != nil {
+		return RedisConfig{}, err
+	}
+
+	return RedisConfig{
+		Addr:     getEnv("REDIS_ADDR", "localhost:6379"),
+		Password: os.Getenv("REDIS_PASSWORD"),
+		DB:       int(dbNum),
+		CacheTTL: cacheTTL,
 	}, nil
 }
 
