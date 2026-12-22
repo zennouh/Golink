@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"golink/internal/cache"
 	"golink/internal/config"
 	"golink/internal/database"
 	"golink/internal/handler"
@@ -71,11 +72,19 @@ func main() {
 	urlRepo := postgres.NewURLRepository(pool)
 	clickRepo := postgres.NewClickRepository(pool)
 
+	redisClient := cache.NewRedisClient(ctx, cfg.Redis, logger)
+	defer func() {
+		if err := redisClient.Close(); err != nil {
+			logger.Warn("failed to close redis client", "error", err)
+		}
+	}()
+	urlCache := cache.NewRedisURLCache(redisClient, cfg.Redis.CacheTTL, logger)
+
 	analyticsWorker := worker.NewAnalyticsWorker(clickRepo, logger, analyticsWorkerCount, analyticsQueueSize)
 	analyticsWorker.Start()
 
 	authService := service.NewAuthService(userRepo, passwordHasher, jwtManager)
-	urlService := service.NewURLService(urlRepo, codeGen)
+	urlService := service.NewURLService(urlRepo, codeGen, urlCache)
 	analyticsService := service.NewAnalyticsService(urlRepo, clickRepo)
 
 	if cfg.AppEnv == "production" {
@@ -85,7 +94,7 @@ func main() {
 	router := gin.New()
 	router.Use(gin.Logger(), gin.Recovery())
 
-	healthHandler := handler.NewHealthHandler(cfg.AppEnv, pool)
+	healthHandler := handler.NewHealthHandler(cfg.AppEnv, pool, urlCache)
 	authHandler := handler.NewAuthHandler(authService, logger)
 	urlHandler := handler.NewURLHandler(urlService, analyticsWorker, cfg.BaseURL, logger)
 	analyticsHandler := handler.NewAnalyticsHandler(analyticsService, cfg.BaseURL, logger)

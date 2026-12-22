@@ -12,28 +12,31 @@ import (
 
 const healthCheckTimeout = 2 * time.Second
 
-type DBPinger interface {
+type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
 type HealthHandler struct {
 	env       string
 	startedAt time.Time
-	db        DBPinger
+	db        Pinger
+	redis     Pinger
 }
 
 type HealthResponse struct {
 	Status      string `json:"status"`
 	Environment string `json:"environment"`
 	Database    string `json:"database"`
+	Redis       string `json:"redis"`
 	Uptime      string `json:"uptime"`
 }
 
-func NewHealthHandler(env string, db DBPinger) *HealthHandler {
+func NewHealthHandler(env string, db Pinger, redis Pinger) *HealthHandler {
 	return &HealthHandler{
 		env:       env,
 		startedAt: time.Now(),
 		db:        db,
+		redis:     redis,
 	}
 }
 
@@ -51,10 +54,21 @@ func (h *HealthHandler) Check(c *gin.Context) {
 		serviceStatus = "degraded"
 	}
 
+	// Redis is optional: the API remains operational using PostgreSQL.
+	redisStatus := "disabled"
+	if h.redis != nil {
+		if err := h.redis.Ping(pingCtx); err != nil {
+			redisStatus = "down"
+		} else {
+			redisStatus = "up"
+		}
+	}
+
 	data := HealthResponse{
 		Status:      serviceStatus,
 		Environment: h.env,
 		Database:    dbStatus,
+		Redis:       redisStatus,
 		Uptime:      time.Since(h.startedAt).Round(time.Second).String(),
 	}
 

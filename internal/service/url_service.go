@@ -18,6 +18,12 @@ type CodeGenerator interface {
 	Generate() (string, error)
 }
 
+type URLCache interface {
+	Get(ctx context.Context, code string) (*entity.URL, bool)
+	Set(ctx context.Context, url *entity.URL)
+	Delete(ctx context.Context, codes ...string)
+}
+
 type CreateURLInput struct {
 	OriginalURL string
 	CustomCode  *string
@@ -34,12 +40,14 @@ type UpdateURLInput struct {
 type URLService struct {
 	repo      repository.URLRepository
 	generator CodeGenerator
+	cache     URLCache
 }
 
-func NewURLService(repo repository.URLRepository, generator CodeGenerator) *URLService {
+func NewURLService(repo repository.URLRepository, generator CodeGenerator, cache URLCache) *URLService {
 	return &URLService{
 		repo:      repo,
 		generator: generator,
+		cache:     cache,
 	}
 }
 
@@ -146,6 +154,8 @@ func (s *URLService) Update(ctx context.Context, userID, id string, input Update
 		return nil, err
 	}
 
+	oldCode := u.ShortCode
+
 	if input.OriginalURL != nil {
 		validURL, err := validateOriginalURL(*input.OriginalURL)
 		if err != nil {
@@ -171,7 +181,20 @@ func (s *URLService) Update(ctx context.Context, userID, id string, input Update
 		u.ExpiresAt = input.ExpiresAt
 	}
 
-	return s.repo.Update(ctx, u)
+	updated, err := s.repo.Update(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+
+	if s.cache != nil {
+		if oldCode != updated.ShortCode {
+			s.cache.Delete(ctx, oldCode, updated.ShortCode)
+		} else {
+			s.cache.Delete(ctx, oldCode)
+		}
+	}
+
+	return updated, nil
 }
 
 func (s *URLService) ResolveShortCode(ctx context.Context, code string) (*entity.URL, error) {
@@ -180,12 +203,26 @@ func (s *URLService) ResolveShortCode(ctx context.Context, code string) (*entity
 		return nil, domain.ErrURLNotFound
 	}
 
+	if s.cache != nil {
+		if cached, ok := s.cache.Get(ctx, trimmed); ok {
+			if cached.IsExpired(time.Now()) {
+				s.cache.Delete(ctx, trimmed)
+				return nil, domain.ErrURLExpired
+			}
+			return cached, nil
+		}
+	}
+
 	u, err := s.repo.FindByShortCode(ctx, trimmed)
 	if err != nil {
 		return nil, err
 	}
 	if u.IsExpired(time.Now()) {
 		return nil, domain.ErrURLExpired
+	}
+
+	if s.cache != nil {
+		s.cache.Set(ctx, u)
 	}
 
 	return u, nil
@@ -205,7 +242,15 @@ func (s *URLService) Delete(ctx context.Context, userID, id string) error {
 		return err
 	}
 
-	return s.repo.Delete(ctx, trimmedID)
+	if err := s.repo.Delete(ctx, trimmedID); err != nil {
+		return err
+	}
+
+	if s.cache != nil {
+		s.cache.Delete(ctx, u.ShortCode)
+	}
+
+	return nil
 }
 
 func ensureOwner(u *entity.URL, userID string) error {
