@@ -24,10 +24,8 @@ import (
 )
 
 const (
-	migrationsDir        = "migrations"
-	shortCodeLength      = 7
-	analyticsWorkerCount = 4
-	analyticsQueueSize   = 1024
+	migrationsDir   = "migrations"
+	shortCodeLength = 7
 )
 
 func main() {
@@ -80,7 +78,7 @@ func main() {
 	}()
 	urlCache := cache.NewRedisURLCache(redisClient, cfg.Redis.CacheTTL, logger)
 
-	analyticsWorker := worker.NewAnalyticsWorker(clickRepo, logger, analyticsWorkerCount, analyticsQueueSize)
+	analyticsWorker := worker.NewAnalyticsWorker(clickRepo, logger, cfg.Worker.Count, cfg.Worker.QueueSize)
 	analyticsWorker.Start()
 
 	authService := service.NewAuthService(userRepo, passwordHasher, jwtManager)
@@ -140,7 +138,9 @@ func main() {
 	select {
 	case err := <-serverErr:
 		logger.Error("server failed to start", "error", err)
-		analyticsWorker.Stop()
+		stopCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		_ = analyticsWorker.Stop(stopCtx)
+		cancel()
 		os.Exit(1)
 	case <-ctx.Done():
 		logger.Info("shutdown signal received")
@@ -153,7 +153,14 @@ func main() {
 		logger.Error("server forced to shutdown", "error", err)
 	}
 
-	// Drain queued click events after HTTP server stops accepting new redirects.
-	analyticsWorker.Stop()
-	logger.Info("server and analytics workers stopped gracefully")
+	// Drain queued click events using the remaining shutdown budget.
+	if err := analyticsWorker.Stop(shutdownCtx); err != nil {
+		logger.Warn("analytics workers stopped before draining all events", "error", err)
+	}
+	stats := analyticsWorker.Stats()
+	logger.Info("server and analytics workers stopped",
+		"clicks_processed", stats.Processed,
+		"clicks_failed", stats.Failed,
+		"clicks_dropped", stats.Dropped,
+	)
 }

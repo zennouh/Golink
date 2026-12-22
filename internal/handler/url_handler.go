@@ -20,7 +20,7 @@ import (
 )
 
 type ClickPublisher interface {
-	Enqueue(event worker.ClickEvent)
+	Enqueue(event worker.ClickEvent) bool
 }
 
 type URLService interface {
