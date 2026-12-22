@@ -78,14 +78,15 @@ func (r *URLRepository) FindByShortCode(ctx context.Context, code string) (*enti
 	return u, nil
 }
 
-func (r *URLRepository) FindAll(ctx context.Context) ([]entity.URL, error) {
+func (r *URLRepository) FindAllByUserID(ctx context.Context, userID string) ([]entity.URL, error) {
 	const query = `
 		SELECT id, user_id, original_url, short_code, click_count, created_at, updated_at, expires_at
 		FROM urls
+		WHERE user_id = $1
 		ORDER BY created_at DESC
 	`
 
-	rows, err := r.pool.Query(ctx, query)
+	rows, err := r.pool.Query(ctx, query, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list urls: %w", err)
 	}
