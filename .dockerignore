@@ -1,0 +1,26 @@
+# Git and docs
+.git
+.gitignore
+README.md
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Build outputs and local binaries
+bin/
+dist/
+*.exe
+golink
+
+# Tests and coverage
+*.test
+*.out
+coverage.txt
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
