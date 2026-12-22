@@ -89,8 +89,15 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	rateLimiter := middleware.NewRateLimiter(ctx, cfg.RateLimit.Requests, cfg.RateLimit.Window)
+
 	router := gin.New()
-	router.Use(gin.Logger(), gin.Recovery())
+	router.Use(
+		middleware.RequestID(),
+		middleware.Logger(logger),
+		middleware.ErrorHandler(logger),
+		middleware.RateLimit(rateLimiter),
+	)
 
 	healthHandler := handler.NewHealthHandler(cfg.AppEnv, pool, urlCache)
 	authHandler := handler.NewAuthHandler(authService, logger)
