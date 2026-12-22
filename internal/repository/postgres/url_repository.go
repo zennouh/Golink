@@ -171,6 +171,37 @@ func (r *URLRepository) FindAllByUserID(ctx context.Context, userID string, filt
 	return urls, total, nil
 }
 
+func (r *URLRepository) FindTopByUserID(ctx context.Context, userID string, limit int) ([]entity.URL, error) {
+	const query = `
+		SELECT id, user_id, original_url, short_code, click_count, created_at, updated_at, expires_at
+		FROM urls
+		WHERE user_id = $1
+		ORDER BY click_count DESC, created_at DESC
+		LIMIT $2
+	`
+
+	rows, err := r.pool.Query(ctx, query, userID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("find top urls: %w", err)
+	}
+	defer rows.Close()
+
+	urls := make([]entity.URL, 0)
+	for rows.Next() {
+		u, err := scanURL(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan top url row: %w", err)
+		}
+		urls = append(urls, *u)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate top url rows: %w", err)
+	}
+
+	return urls, nil
+}
+
 func (r *URLRepository) Delete(ctx context.Context, id string) error {
 	const query = `DELETE FROM urls WHERE id = $1`
 
