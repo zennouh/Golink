@@ -3,7 +3,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +19,35 @@ type Config struct {
 	WriteTimeout    time.Duration
 	IdleTimeout     time.Duration
 	ShutdownTimeout time.Duration
+	Database        DatabaseConfig
+}
+
+type DatabaseConfig struct {
+	Host            string
+	Port            string
+	User            string
+	Password        string
+	Name            string
+	SSLMode         string
+	MaxConns        int32
+	MinConns        int32
+	MaxConnLifetime time.Duration
+	MaxConnIdleTime time.Duration
+}
+
+// DSN builds a PostgreSQL connection URL, safely escaping credentials.
+func (d DatabaseConfig) DSN() string {
+	u := &url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(d.User, d.Password),
+		Host:   fmt.Sprintf("%s:%s", d.Host, d.Port),
+		Path:   d.Name,
+	}
+	query := u.Query()
+	query.Set("sslmode", d.SSLMode)
+	u.RawQuery = query.Encode()
+
+	return u.String()
 }
 
 // Load reads configuration from environment variables (and an optional .env file).
@@ -45,6 +76,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	dbCfg, err := loadDatabaseConfig()
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := &Config{
 		AppEnv:          getEnv("APP_ENV", "development"),
 		AppPort:         getEnv("APP_PORT", "8080"),
@@ -52,6 +88,7 @@ func Load() (*Config, error) {
 		WriteTimeout:    writeTimeout,
 		IdleTimeout:     idleTimeout,
 		ShutdownTimeout: shutdownTimeout,
+		Database:        dbCfg,
 	}
 
 	if cfg.AppPort == "" {
@@ -61,12 +98,73 @@ func Load() (*Config, error) {
 	return cfg, nil
 }
 
+func loadDatabaseConfig() (DatabaseConfig, error) {
+	maxConns, err := getInt32Env("DB_MAX_CONNS", 10)
+	if err != nil {
+		return DatabaseConfig{}, err
+	}
+
+	minConns, err := getInt32Env("DB_MIN_CONNS", 2)
+	if err != nil {
+		return DatabaseConfig{}, err
+	}
+
+	maxConnLifetime, err := getDurationEnv("DB_MAX_CONN_LIFETIME", 30*time.Minute)
+	if err != nil {
+		return DatabaseConfig{}, err
+	}
+
+	maxConnIdleTime, err := getDurationEnv("DB_MAX_CONN_IDLE_TIME", 5*time.Minute)
+	if err != nil {
+		return DatabaseConfig{}, err
+	}
+
+	dbCfg := DatabaseConfig{
+		Host:            getEnv("DB_HOST", "localhost"),
+		Port:            getEnv("DB_PORT", "5432"),
+		User:            getEnv("DB_USER", ""),
+		Password:        os.Getenv("DB_PASSWORD"),
+		Name:            getEnv("DB_NAME", ""),
+		SSLMode:         getEnv("DB_SSLMODE", "disable"),
+		MaxConns:        maxConns,
+		MinConns:        minConns,
+		MaxConnLifetime: maxConnLifetime,
+		MaxConnIdleTime: maxConnIdleTime,
+	}
+
+	if dbCfg.User == "" {
+		return DatabaseConfig{}, errors.New("DB_USER is required")
+	}
+	if dbCfg.Name == "" {
+		return DatabaseConfig{}, errors.New("DB_NAME is required")
+	}
+	if dbCfg.MinConns < 0 || dbCfg.MaxConns <= 0 || dbCfg.MinConns > dbCfg.MaxConns {
+		return DatabaseConfig{}, fmt.Errorf("invalid pool size: min=%d max=%d", dbCfg.MinConns, dbCfg.MaxConns)
+	}
+
+	return dbCfg, nil
+}
+
 func getEnv(key, defaultValue string) string {
 	value := strings.TrimSpace(os.Getenv(key))
 	if value == "" {
 		return defaultValue
 	}
 	return value
+}
+
+func getInt32Env(key string, defaultValue int32) (int32, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return defaultValue, nil
+	}
+
+	val, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("invalid integer for %s (%q): %w", key, raw, err)
+	}
+
+	return int32(val), nil
 }
 
 func getDurationEnv(key string, defaultValue time.Duration) (time.Duration, error) {
