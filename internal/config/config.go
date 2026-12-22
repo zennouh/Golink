@@ -23,6 +23,7 @@ type Config struct {
 	Database        DatabaseConfig
 	JWT             JWTConfig
 	Redis           RedisConfig
+	Worker          WorkerConfig
 }
 
 type JWTConfig struct {
@@ -35,6 +36,11 @@ type RedisConfig struct {
 	Password string
 	DB       int
 	CacheTTL time.Duration
+}
+
+type WorkerConfig struct {
+	Count     int
+	QueueSize int
 }
 
 type DatabaseConfig struct {
@@ -106,6 +112,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	workerCfg, err := loadWorkerConfig()
+	if err != nil {
+		return nil, err
+	}
+
 	appPort := getEnv("APP_PORT", "8080")
 	baseURL := strings.TrimRight(getEnv("BASE_URL", "http://localhost:"+appPort), "/")
 
@@ -120,6 +131,7 @@ func Load() (*Config, error) {
 		Database:        dbCfg,
 		JWT:             jwtCfg,
 		Redis:           redisCfg,
+		Worker:          workerCfg,
 	}
 
 	if cfg.AppPort == "" {
@@ -214,6 +226,29 @@ func loadRedisConfig() (RedisConfig, error) {
 		Password: os.Getenv("REDIS_PASSWORD"),
 		DB:       int(dbNum),
 		CacheTTL: cacheTTL,
+	}, nil
+}
+
+func loadWorkerConfig() (WorkerConfig, error) {
+	count, err := getInt32Env("WORKER_COUNT", 4)
+	if err != nil {
+		return WorkerConfig{}, err
+	}
+	if count <= 0 {
+		return WorkerConfig{}, fmt.Errorf("WORKER_COUNT must be positive, got %d", count)
+	}
+
+	queueSize, err := getInt32Env("WORKER_QUEUE_SIZE", 1024)
+	if err != nil {
+		return WorkerConfig{}, err
+	}
+	if queueSize <= 0 {
+		return WorkerConfig{}, fmt.Errorf("WORKER_QUEUE_SIZE must be positive, got %d", queueSize)
+	}
+
+	return WorkerConfig{
+		Count:     int(count),
+		QueueSize: int(queueSize),
 	}, nil
 }
 
