@@ -10,10 +10,13 @@ import (
 	"syscall"
 
 	"golink/internal/config"
+	"golink/internal/database"
 	"golink/internal/handler"
 
 	"github.com/gin-gonic/gin"
 )
+
+const migrationsDir = "migrations"
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -24,6 +27,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := database.NewPostgresPool(ctx, cfg.Database)
+	if err != nil {
+		logger.Error("failed to connect to database", "error", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	if err := database.RunMigrations(ctx, pool, migrationsDir); err != nil {
+		logger.Error("failed to run database migrations", "error", err)
+		os.Exit(1)
+	}
+	logger.Info("database connected and migrations applied")
+
 	if cfg.AppEnv == "production" {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -31,7 +50,7 @@ func main() {
 	router := gin.New()
 	router.Use(gin.Logger(), gin.Recovery())
 
-	healthHandler := handler.NewHealthHandler(cfg.AppEnv)
+	healthHandler := handler.NewHealthHandler(cfg.AppEnv, pool)
 	router.GET("/health", healthHandler.Check)
 
 	server := &http.Server{
@@ -49,9 +68,6 @@ func main() {
 			serverErr <- err
 		}
 	}()
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	select {
 	case err := <-serverErr:

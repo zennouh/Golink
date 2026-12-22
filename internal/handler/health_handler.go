@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -9,30 +10,62 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const healthCheckTimeout = 2 * time.Second
+
+type DBPinger interface {
+	Ping(ctx context.Context) error
+}
+
 type HealthHandler struct {
 	env       string
 	startedAt time.Time
+	db        DBPinger
 }
 
 type HealthResponse struct {
 	Status      string `json:"status"`
 	Environment string `json:"environment"`
+	Database    string `json:"database"`
 	Uptime      string `json:"uptime"`
 }
 
-func NewHealthHandler(env string) *HealthHandler {
+func NewHealthHandler(env string, db DBPinger) *HealthHandler {
 	return &HealthHandler{
 		env:       env,
 		startedAt: time.Now(),
+		db:        db,
 	}
 }
 
 func (h *HealthHandler) Check(c *gin.Context) {
+	dbStatus := "up"
+	statusCode := http.StatusOK
+	serviceStatus := "ok"
+
+	pingCtx, cancel := context.WithTimeout(c.Request.Context(), healthCheckTimeout)
+	defer cancel()
+
+	if err := h.db.Ping(pingCtx); err != nil {
+		dbStatus = "down"
+		statusCode = http.StatusServiceUnavailable
+		serviceStatus = "degraded"
+	}
+
 	data := HealthResponse{
-		Status:      "ok",
+		Status:      serviceStatus,
 		Environment: h.env,
+		Database:    dbStatus,
 		Uptime:      time.Since(h.startedAt).Round(time.Second).String(),
 	}
 
-	c.JSON(http.StatusOK, dto.SuccessResponse("service is healthy", data))
+	if statusCode != http.StatusOK {
+		c.JSON(statusCode, dto.APIResponse{
+			Success: false,
+			Message: "service is degraded",
+			Data:    data,
+		})
+		return
+	}
+
+	c.JSON(statusCode, dto.SuccessResponse("service is healthy", data))
 }
