@@ -15,6 +15,7 @@ import (
 type Config struct {
 	AppEnv          string
 	AppPort         string
+	BaseURL         string
 	ReadTimeout     time.Duration
 	WriteTimeout    time.Duration
 	IdleTimeout     time.Duration
@@ -81,9 +82,13 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	appPort := getEnv("APP_PORT", "8080")
+	baseURL := strings.TrimRight(getEnv("BASE_URL", "http://localhost:"+appPort), "/")
+
 	cfg := &Config{
 		AppEnv:          getEnv("APP_ENV", "development"),
-		AppPort:         getEnv("APP_PORT", "8080"),
+		AppPort:         appPort,
+		BaseURL:         baseURL,
 		ReadTimeout:     readTimeout,
 		WriteTimeout:    writeTimeout,
 		IdleTimeout:     idleTimeout,

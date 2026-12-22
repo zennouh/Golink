@@ -12,11 +12,17 @@ import (
 	"golink/internal/config"
 	"golink/internal/database"
 	"golink/internal/handler"
+	"golink/internal/repository/postgres"
+	"golink/internal/service"
+	"golink/pkg/shortcode"
 
 	"github.com/gin-gonic/gin"
 )
 
-const migrationsDir = "migrations"
+const (
+	migrationsDir   = "migrations"
+	shortCodeLength = 7
+)
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -43,6 +49,15 @@ func main() {
 	}
 	logger.Info("database connected and migrations applied")
 
+	codeGen, err := shortcode.NewBase62Generator(shortCodeLength)
+	if err != nil {
+		logger.Error("failed to initialize short code generator", "error", err)
+		os.Exit(1)
+	}
+
+	urlRepo := postgres.NewURLRepository(pool)
+	urlService := service.NewURLService(urlRepo, codeGen)
+
 	if cfg.AppEnv == "production" {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -51,7 +66,19 @@ func main() {
 	router.Use(gin.Logger(), gin.Recovery())
 
 	healthHandler := handler.NewHealthHandler(cfg.AppEnv, pool)
+	urlHandler := handler.NewURLHandler(urlService, cfg.BaseURL, logger)
+
 	router.GET("/health", healthHandler.Check)
+
+	urls := router.Group("/api/urls")
+	{
+		urls.POST("", urlHandler.Create)
+		urls.GET("", urlHandler.List)
+		urls.GET("/:id", urlHandler.GetByID)
+		urls.DELETE("/:id", urlHandler.Delete)
+	}
+
+	router.GET("/:code", urlHandler.Redirect)
 
 	server := &http.Server{
 		Addr:         ":" + cfg.AppPort,
