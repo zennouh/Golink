@@ -94,6 +94,7 @@ func main() {
 		urls.POST("", urlHandler.Create)
 		urls.GET("", urlHandler.List)
 		urls.GET("/:id", urlHandler.GetByID)
+		urls.PATCH("/:id", urlHandler.Update)
 		urls.DELETE("/:id", urlHandler.Delete)
 	}
 
