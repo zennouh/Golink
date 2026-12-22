@@ -12,8 +12,10 @@ import (
 	"golink/internal/config"
 	"golink/internal/database"
 	"golink/internal/handler"
+	"golink/internal/middleware"
 	"golink/internal/repository/postgres"
 	"golink/internal/service"
+	"golink/pkg/security"
 	"golink/pkg/shortcode"
 
 	"github.com/gin-gonic/gin"
@@ -49,11 +51,21 @@ func main() {
 	}
 	logger.Info("database connected and migrations applied")
 
+	jwtManager, err := security.NewJWTManager(cfg.JWT.Secret, cfg.JWT.Expiry)
+	if err != nil {
+		logger.Error("failed to initialize jwt manager", "error", err)
+		os.Exit(1)
+	}
+	passwordHasher := security.NewBcryptHasher()
+
 	codeGen, err := shortcode.NewBase62Generator(shortCodeLength)
 	if err != nil {
 		logger.Error("failed to initialize short code generator", "error", err)
 		os.Exit(1)
 	}
+
+	userRepo := postgres.NewUserRepository(pool)
+	authService := service.NewAuthService(userRepo, passwordHasher, jwtManager)
 
 	urlRepo := postgres.NewURLRepository(pool)
 	urlService := service.NewURLService(urlRepo, codeGen)
@@ -66,11 +78,18 @@ func main() {
 	router.Use(gin.Logger(), gin.Recovery())
 
 	healthHandler := handler.NewHealthHandler(cfg.AppEnv, pool)
+	authHandler := handler.NewAuthHandler(authService, logger)
 	urlHandler := handler.NewURLHandler(urlService, cfg.BaseURL, logger)
 
 	router.GET("/health", healthHandler.Check)
 
-	urls := router.Group("/api/urls")
+	auth := router.Group("/api/auth")
+	{
+		auth.POST("/register", authHandler.Register)
+		auth.POST("/login", authHandler.Login)
+	}
+
+	urls := router.Group("/api/urls", middleware.Auth(jwtManager))
 	{
 		urls.POST("", urlHandler.Create)
 		urls.GET("", urlHandler.List)

@@ -29,12 +29,17 @@ func NewURLService(repo repository.URLRepository, generator CodeGenerator) *URLS
 	}
 }
 
-func (s *URLService) Create(ctx context.Context, originalURL string) (*entity.URL, error) {
+func (s *URLService) Create(ctx context.Context, userID, originalURL string) (*entity.URL, error) {
+	if err := validateUUID(userID); err != nil {
+		return nil, domain.ErrUnauthorized
+	}
+
 	validURL, err := validateOriginalURL(originalURL)
 	if err != nil {
 		return nil, err
 	}
 
+	ownerID := strings.TrimSpace(userID)
 	for attempt := 0; attempt < maxCodeRetries; attempt++ {
 		code, err := s.generator.Generate()
 		if err != nil {
@@ -42,6 +47,7 @@ func (s *URLService) Create(ctx context.Context, originalURL string) (*entity.UR
 		}
 
 		created, err := s.repo.Create(ctx, &entity.URL{
+			UserID:      &ownerID,
 			OriginalURL: validURL,
 			ShortCode:   code,
 		})
@@ -56,15 +62,27 @@ func (s *URLService) Create(ctx context.Context, originalURL string) (*entity.UR
 	return nil, domain.ErrCodeGenerationFailed
 }
 
-func (s *URLService) List(ctx context.Context) ([]entity.URL, error) {
-	return s.repo.FindAll(ctx)
+func (s *URLService) List(ctx context.Context, userID string) ([]entity.URL, error) {
+	if err := validateUUID(userID); err != nil {
+		return nil, domain.ErrUnauthorized
+	}
+	return s.repo.FindAllByUserID(ctx, strings.TrimSpace(userID))
 }
 
-func (s *URLService) GetByID(ctx context.Context, id string) (*entity.URL, error) {
+func (s *URLService) GetByID(ctx context.Context, userID, id string) (*entity.URL, error) {
 	if err := validateUUID(id); err != nil {
 		return nil, err
 	}
-	return s.repo.FindByID(ctx, strings.TrimSpace(id))
+
+	u, err := s.repo.FindByID(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureOwner(u, userID); err != nil {
+		return nil, err
+	}
+
+	return u, nil
 }
 
 func (s *URLService) ResolveShortCode(ctx context.Context, code string) (*entity.URL, error) {
@@ -75,9 +93,26 @@ func (s *URLService) ResolveShortCode(ctx context.Context, code string) (*entity
 	return s.repo.FindByShortCode(ctx, trimmed)
 }
 
-func (s *URLService) Delete(ctx context.Context, id string) error {
+func (s *URLService) Delete(ctx context.Context, userID, id string) error {
 	if err := validateUUID(id); err != nil {
 		return err
 	}
-	return s.repo.Delete(ctx, strings.TrimSpace(id))
+
+	trimmedID := strings.TrimSpace(id)
+	u, err := s.repo.FindByID(ctx, trimmedID)
+	if err != nil {
+		return err
+	}
+	if err := ensureOwner(u, userID); err != nil {
+		return err
+	}
+
+	return s.repo.Delete(ctx, trimmedID)
+}
+
+func ensureOwner(u *entity.URL, userID string) error {
+	if u.UserID == nil || *u.UserID != strings.TrimSpace(userID) {
+		return domain.ErrForbidden
+	}
+	return nil
 }

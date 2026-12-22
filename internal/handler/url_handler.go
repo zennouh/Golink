@@ -9,16 +9,17 @@ import (
 	"golink/internal/domain"
 	"golink/internal/domain/entity"
 	"golink/internal/dto"
+	"golink/internal/middleware"
 
 	"github.com/gin-gonic/gin"
 )
 
 type URLService interface {
-	Create(ctx context.Context, originalURL string) (*entity.URL, error)
-	List(ctx context.Context) ([]entity.URL, error)
-	GetByID(ctx context.Context, id string) (*entity.URL, error)
+	Create(ctx context.Context, userID, originalURL string) (*entity.URL, error)
+	List(ctx context.Context, userID string) ([]entity.URL, error)
+	GetByID(ctx context.Context, userID, id string) (*entity.URL, error)
 	ResolveShortCode(ctx context.Context, code string) (*entity.URL, error)
-	Delete(ctx context.Context, id string) error
+	Delete(ctx context.Context, userID, id string) error
 }
 
 type URLHandler struct {
@@ -36,13 +37,18 @@ func NewURLHandler(service URLService, baseURL string, logger *slog.Logger) *URL
 }
 
 func (h *URLHandler) Create(c *gin.Context) {
+	userID, ok := requireUserID(c)
+	if !ok {
+		return
+	}
+
 	var req dto.CreateURLRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse("original_url is required"))
 		return
 	}
 
-	created, err := h.service.Create(c.Request.Context(), req.OriginalURL)
+	created, err := h.service.Create(c.Request.Context(), userID, req.OriginalURL)
 	if err != nil {
 		h.handleError(c, err)
 		return
@@ -52,7 +58,12 @@ func (h *URLHandler) Create(c *gin.Context) {
 }
 
 func (h *URLHandler) List(c *gin.Context) {
-	urls, err := h.service.List(c.Request.Context())
+	userID, ok := requireUserID(c)
+	if !ok {
+		return
+	}
+
+	urls, err := h.service.List(c.Request.Context(), userID)
 	if err != nil {
 		h.handleError(c, err)
 		return
@@ -62,7 +73,12 @@ func (h *URLHandler) List(c *gin.Context) {
 }
 
 func (h *URLHandler) GetByID(c *gin.Context) {
-	u, err := h.service.GetByID(c.Request.Context(), c.Param("id"))
+	userID, ok := requireUserID(c)
+	if !ok {
+		return
+	}
+
+	u, err := h.service.GetByID(c.Request.Context(), userID, c.Param("id"))
 	if err != nil {
 		h.handleError(c, err)
 		return
@@ -72,7 +88,12 @@ func (h *URLHandler) GetByID(c *gin.Context) {
 }
 
 func (h *URLHandler) Delete(c *gin.Context) {
-	if err := h.service.Delete(c.Request.Context(), c.Param("id")); err != nil {
+	userID, ok := requireUserID(c)
+	if !ok {
+		return
+	}
+
+	if err := h.service.Delete(c.Request.Context(), userID, c.Param("id")); err != nil {
 		h.handleError(c, err)
 		return
 	}
@@ -90,10 +111,23 @@ func (h *URLHandler) Redirect(c *gin.Context) {
 	c.Redirect(http.StatusFound, u.OriginalURL)
 }
 
+func requireUserID(c *gin.Context) (string, bool) {
+	userID, ok := middleware.GetUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, dto.ErrorResponse("unauthorized"))
+		return "", false
+	}
+	return userID, true
+}
+
 func (h *URLHandler) handleError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, domain.ErrInvalidURL), errors.Is(err, domain.ErrInvalidURLID):
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse(err.Error()))
+	case errors.Is(err, domain.ErrUnauthorized):
+		c.JSON(http.StatusUnauthorized, dto.ErrorResponse(err.Error()))
+	case errors.Is(err, domain.ErrForbidden):
+		c.JSON(http.StatusForbidden, dto.ErrorResponse(err.Error()))
 	case errors.Is(err, domain.ErrURLNotFound):
 		c.JSON(http.StatusNotFound, dto.ErrorResponse(err.Error()))
 	case errors.Is(err, domain.ErrShortCodeConflict):
