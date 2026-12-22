@@ -21,5 +21,6 @@ type URLRepository interface {
 	FindByID(ctx context.Context, id string) (*entity.URL, error)
 	FindByShortCode(ctx context.Context, code string) (*entity.URL, error)
 	FindAllByUserID(ctx context.Context, userID string, filter URLFilter) ([]entity.URL, int64, error)
+	FindTopByUserID(ctx context.Context, userID string, limit int) ([]entity.URL, error)
 	Delete(ctx context.Context, id string) error
 }
