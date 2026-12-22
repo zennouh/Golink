@@ -24,6 +24,7 @@ type Config struct {
 	JWT             JWTConfig
 	Redis           RedisConfig
 	Worker          WorkerConfig
+	RateLimit       RateLimitConfig
 }
 
 type JWTConfig struct {
@@ -41,6 +42,11 @@ type RedisConfig struct {
 type WorkerConfig struct {
 	Count     int
 	QueueSize int
+}
+
+type RateLimitConfig struct {
+	Requests int
+	Window   time.Duration
 }
 
 type DatabaseConfig struct {
@@ -117,6 +123,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	rateLimitCfg, err := loadRateLimitConfig()
+	if err != nil {
+		return nil, err
+	}
+
 	appPort := getEnv("APP_PORT", "8080")
 	baseURL := strings.TrimRight(getEnv("BASE_URL", "http://localhost:"+appPort), "/")
 
@@ -132,6 +143,7 @@ func Load() (*Config, error) {
 		JWT:             jwtCfg,
 		Redis:           redisCfg,
 		Worker:          workerCfg,
+		RateLimit:       rateLimitCfg,
 	}
 
 	if cfg.AppPort == "" {
@@ -249,6 +261,26 @@ func loadWorkerConfig() (WorkerConfig, error) {
 	return WorkerConfig{
 		Count:     int(count),
 		QueueSize: int(queueSize),
+	}, nil
+}
+
+func loadRateLimitConfig() (RateLimitConfig, error) {
+	requests, err := getInt32Env("RATE_LIMIT_REQUESTS", 100)
+	if err != nil {
+		return RateLimitConfig{}, err
+	}
+	if requests <= 0 {
+		return RateLimitConfig{}, fmt.Errorf("RATE_LIMIT_REQUESTS must be positive, got %d", requests)
+	}
+
+	window, err := getDurationEnv("RATE_LIMIT_WINDOW", time.Minute)
+	if err != nil {
+		return RateLimitConfig{}, err
+	}
+
+	return RateLimitConfig{
+		Requests: int(requests),
+		Window:   window,
 	}, nil
 }
 
