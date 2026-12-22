@@ -12,3 +12,7 @@ type URL struct {
 	UpdatedAt   time.Time
 	ExpiresAt   *time.Time
 }
+
+func (u *URL) IsExpired(now time.Time) bool {
+	return u.ExpiresAt != nil && !u.ExpiresAt.After(now)
+}
