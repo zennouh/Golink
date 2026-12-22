@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"golink/internal/domain"
 	"golink/internal/domain/entity"
@@ -13,9 +14,14 @@ import (
 	"golink/internal/dto"
 	"golink/internal/middleware"
 	"golink/internal/service"
+	"golink/internal/worker"
 
 	"github.com/gin-gonic/gin"
 )
+
+type ClickPublisher interface {
+	Enqueue(event worker.ClickEvent)
+}
 
 type URLService interface {
 	Create(ctx context.Context, userID string, input service.CreateURLInput) (*entity.URL, error)
@@ -27,16 +33,18 @@ type URLService interface {
 }
 
 type URLHandler struct {
-	service URLService
-	baseURL string
-	logger  *slog.Logger
+	service        URLService
+	clickPublisher ClickPublisher
+	baseURL        string
+	logger         *slog.Logger
 }
 
-func NewURLHandler(service URLService, baseURL string, logger *slog.Logger) *URLHandler {
+func NewURLHandler(service URLService, clickPublisher ClickPublisher, baseURL string, logger *slog.Logger) *URLHandler {
 	return &URLHandler{
-		service: service,
-		baseURL: baseURL,
-		logger:  logger,
+		service:        service,
+		clickPublisher: clickPublisher,
+		baseURL:        baseURL,
+		logger:         logger,
 	}
 }
 
@@ -147,6 +155,13 @@ func (h *URLHandler) Redirect(c *gin.Context) {
 	if err != nil {
 		h.handleError(c, err)
 		return
+	}
+
+	if h.clickPublisher != nil {
+		h.clickPublisher.Enqueue(worker.ClickEvent{
+			URLID:     u.ID,
+			ClickedAt: time.Now().UTC(),
+		})
 	}
 
 	c.Redirect(http.StatusFound, u.OriginalURL)

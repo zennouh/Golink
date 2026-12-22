@@ -15,6 +15,7 @@ import (
 	"golink/internal/middleware"
 	"golink/internal/repository/postgres"
 	"golink/internal/service"
+	"golink/internal/worker"
 	"golink/pkg/security"
 	"golink/pkg/shortcode"
 
@@ -22,8 +23,10 @@ import (
 )
 
 const (
-	migrationsDir   = "migrations"
-	shortCodeLength = 7
+	migrationsDir        = "migrations"
+	shortCodeLength      = 7
+	analyticsWorkerCount = 4
+	analyticsQueueSize   = 1024
 )
 
 func main() {
@@ -65,10 +68,15 @@ func main() {
 	}
 
 	userRepo := postgres.NewUserRepository(pool)
-	authService := service.NewAuthService(userRepo, passwordHasher, jwtManager)
-
 	urlRepo := postgres.NewURLRepository(pool)
+	clickRepo := postgres.NewClickRepository(pool)
+
+	analyticsWorker := worker.NewAnalyticsWorker(clickRepo, logger, analyticsWorkerCount, analyticsQueueSize)
+	analyticsWorker.Start()
+
+	authService := service.NewAuthService(userRepo, passwordHasher, jwtManager)
 	urlService := service.NewURLService(urlRepo, codeGen)
+	analyticsService := service.NewAnalyticsService(urlRepo, clickRepo)
 
 	if cfg.AppEnv == "production" {
 		gin.SetMode(gin.ReleaseMode)
@@ -79,7 +87,8 @@ func main() {
 
 	healthHandler := handler.NewHealthHandler(cfg.AppEnv, pool)
 	authHandler := handler.NewAuthHandler(authService, logger)
-	urlHandler := handler.NewURLHandler(urlService, cfg.BaseURL, logger)
+	urlHandler := handler.NewURLHandler(urlService, analyticsWorker, cfg.BaseURL, logger)
+	analyticsHandler := handler.NewAnalyticsHandler(analyticsService, cfg.BaseURL, logger)
 
 	router.GET("/health", healthHandler.Check)
 
@@ -93,9 +102,12 @@ func main() {
 	{
 		urls.POST("", urlHandler.Create)
 		urls.GET("", urlHandler.List)
+		urls.GET("/top", analyticsHandler.GetTopURLs)
 		urls.GET("/:id", urlHandler.GetByID)
 		urls.PATCH("/:id", urlHandler.Update)
 		urls.DELETE("/:id", urlHandler.Delete)
+		urls.GET("/:id/stats", analyticsHandler.GetStats)
+		urls.GET("/:id/clicks", analyticsHandler.GetClicks)
 	}
 
 	router.GET("/:code", urlHandler.Redirect)
@@ -119,6 +131,7 @@ func main() {
 	select {
 	case err := <-serverErr:
 		logger.Error("server failed to start", "error", err)
+		analyticsWorker.Stop()
 		os.Exit(1)
 	case <-ctx.Done():
 		logger.Info("shutdown signal received")
@@ -129,8 +142,9 @@ func main() {
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		logger.Error("server forced to shutdown", "error", err)
-		os.Exit(1)
 	}
 
-	logger.Info("server stopped gracefully")
+	// Drain queued click events after HTTP server stops accepting new redirects.
+	analyticsWorker.Stop()
+	logger.Info("server and analytics workers stopped gracefully")
 }
