@@ -21,6 +21,12 @@ type Config struct {
 	IdleTimeout     time.Duration
 	ShutdownTimeout time.Duration
 	Database        DatabaseConfig
+	JWT             JWTConfig
+}
+
+type JWTConfig struct {
+	Secret string
+	Expiry time.Duration
 }
 
 type DatabaseConfig struct {
@@ -82,6 +88,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	jwtCfg, err := loadJWTConfig()
+	if err != nil {
+		return nil, err
+	}
+
 	appPort := getEnv("APP_PORT", "8080")
 	baseURL := strings.TrimRight(getEnv("BASE_URL", "http://localhost:"+appPort), "/")
 
@@ -94,6 +105,7 @@ func Load() (*Config, error) {
 		IdleTimeout:     idleTimeout,
 		ShutdownTimeout: shutdownTimeout,
 		Database:        dbCfg,
+		JWT:             jwtCfg,
 	}
 
 	if cfg.AppPort == "" {
@@ -148,6 +160,25 @@ func loadDatabaseConfig() (DatabaseConfig, error) {
 	}
 
 	return dbCfg, nil
+}
+
+const minJWTSecretLength = 32
+
+func loadJWTConfig() (JWTConfig, error) {
+	secret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
+	if len(secret) < minJWTSecretLength {
+		return JWTConfig{}, fmt.Errorf("JWT_SECRET must be at least %d characters", minJWTSecretLength)
+	}
+
+	expiry, err := getDurationEnv("JWT_EXPIRY", 24*time.Hour)
+	if err != nil {
+		return JWTConfig{}, err
+	}
+
+	return JWTConfig{
+		Secret: secret,
+		Expiry: expiry,
+	}, nil
 }
 
 func getEnv(key, defaultValue string) string {
